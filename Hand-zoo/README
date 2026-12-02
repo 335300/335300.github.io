@@ -1,0 +1,57 @@
+# Hand Zoo · MediaPipe Demo
+
+Make a hand shape in front of your webcam and the page guesses which animal it looks like.
+It uses Google MediaPipe Hand Landmarker (runs fully in the browser) and a rule-based
+gesture classifier.
+
+## How to run
+
+**Mac, easiest:** double-click `start.command`. It starts a local web server and opens the page.
+(The first time, macOS may block it: right-click → Open → Open.)
+
+**Any computer with Python:**
+
+```bash
+cd Hand-zoo
+python3 -m http.server 8765
+```
+
+Then open <http://localhost:8765/hand_zoo.html> in Chrome and allow camera access.
+
+> The page must be opened through `http://localhost`, not by double-clicking the HTML file —
+> browsers block the camera on `file://` pages. An internet connection is needed the first
+> time to download the MediaPipe library and hand model.
+
+## Gestures
+
+| Gesture | Animal |
+|---|---|
+| ✌️ Peace sign | 🐰 Rabbit |
+| 🤘 Index + pinky up | 🐮 Cow |
+| Thumb touches middle + ring, index + pinky up | 🦊 Fox |
+| 👌 OK sign | 🐷 Pig |
+| 🤌 All fingertips pinched | 🦆 Duck |
+| All fingers half-bent (claws) | 🐱 Cat |
+| ✊ Fist | 🐢 Turtle |
+| 🖐 Fingers spread, pointing up | 🦃 Turkey |
+| 🖐 Fingers spread, pointing down | 🐙 Octopus |
+| Flat hand, fingers together, pointing up | 🦈 Shark |
+| Flat hand sideways, thumb tucked | 🐟 Fish |
+| Flat hand sideways, thumb out | 🐊 Crocodile |
+| Hand sideways, thumb up, pinky dropped | 🐶 Dog |
+| Index + middle + ring out | 🐔 Chicken |
+| ☝️ Index pointing up | 🦄 Unicorn |
+| 👉 Index pointing sideways | 🐍 Snake |
+| Only thumb + index out | 🦀 Crab |
+| Two open hands, thumbs touching | 🦋 Butterfly |
+| Two fists | 🦍 Gorilla |
+
+## Keys
+
+- **D** – show live finger measurements (useful for tuning)
+- **R** – reset your zoo collection
+
+## Tuning
+
+If a gesture isn't recognised, press **D**, look at the values, and adjust the
+thresholds in the `T = { ... }` block inside `hand_zoo.html`.
