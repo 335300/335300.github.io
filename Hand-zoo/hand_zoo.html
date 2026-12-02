@@ -1,0 +1,768 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hand Zoo · MediaPipe Demo</title>
+<style>
+  :root {
+    --bg: #05060f;
+    --panel: rgba(12, 16, 34, .78);
+    --line: rgba(120, 160, 255, .28);
+    --accent: #00ffd0;
+    --muted: #8899bb;
+    --gold: #ffd166;
+    --ext: #06f7a1;
+    --half: #ffd166;
+    --fold: #ff5f7a;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    min-height: 100%;
+    background: var(--bg);
+    color: #fff;
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  body { overflow-x: hidden; }
+
+  /* Ambient floating emojis (behind) and bursts (in front) */
+  #bgCanvas, #fxCanvas {
+    position: fixed; inset: 0;
+    width: 100%; height: 100%;
+    pointer-events: none;
+  }
+  #bgCanvas { z-index: 0; }
+  #fxCanvas { z-index: 50; }
+
+  header {
+    position: relative; z-index: 2;
+    text-align: center;
+    padding: 18px 16px 12px;
+  }
+  header h1 {
+    font-size: clamp(28px, 4vw, 46px);
+    font-weight: 900;
+    letter-spacing: 4px;
+    background: linear-gradient(90deg, #00ffd0, #6a8dff, #ff6ad5, #ffd166, #00ffd0);
+    background-size: 300% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    animation: flow 8s linear infinite;
+  }
+  header p { color: var(--muted); font-size: 14px; margin-top: 4px; }
+  @keyframes flow { to { background-position: 300% 0; } }
+
+  main {
+    position: relative; z-index: 2;
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr);
+    gap: 20px;
+    max-width: 1500px;
+    margin: 0 auto;
+    padding: 0 24px;
+  }
+  @media (max-width: 900px) {
+    main { grid-template-columns: 1fr; padding: 0 16px; }
+  }
+
+  /* Camera + skeleton overlay */
+  #camWrap {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    border: 2px solid rgba(0, 255, 220, .6);
+    border-radius: 16px;
+    overflow: hidden;
+    background: #000;
+    box-shadow: 0 0 28px rgba(0, 255, 220, .3);
+  }
+  #video, #overlayCanvas {
+    position: absolute; inset: 0;
+    width: 100%; height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1);          /* mirror so it feels like a mirror */
+  }
+  #overlayCanvas { z-index: 2; }
+
+  /* Result card */
+  #result {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 20px;
+    backdrop-filter: blur(8px);
+    display: flex; flex-direction: column;
+    align-items: center; text-align: center;
+    gap: 10px;
+  }
+  #result .label { font-size: 13px; letter-spacing: 3px; color: var(--muted); text-transform: uppercase; }
+  #bigEmoji {
+    font-size: clamp(110px, 13vw, 190px);
+    line-height: 1.1;
+    filter: drop-shadow(0 0 30px rgba(106, 141, 255, .45));
+    animation: bob 2.4s ease-in-out infinite;
+    user-select: none;
+  }
+  #bigEmoji.pop { animation: pop .55s cubic-bezier(.2, 1.6, .4, 1), bob 2.4s ease-in-out .55s infinite; }
+  @keyframes pop {
+    0%   { transform: scale(.25) rotate(-18deg); opacity: 0; }
+    100% { transform: scale(1) rotate(0); opacity: 1; }
+  }
+  @keyframes bob { 50% { transform: translateY(-8px); } }
+  #animalName { font-size: 34px; font-weight: 800; color: var(--gold); }
+  #animalHint { font-size: 15px; color: #c8d4ff; min-height: 1.4em; }
+
+  .meter { width: 100%; max-width: 360px; text-align: left; font-size: 13px; color: var(--muted); }
+  .bar {
+    width: 100%; height: 8px;
+    background: rgba(255,255,255,.12);
+    border-radius: 4px; overflow: hidden; margin-top: 4px;
+  }
+  .bar > i {
+    display: block; height: 100%; width: 0%;
+    background: linear-gradient(90deg, #00ffd0, #6a8dff);
+    border-radius: 4px;
+    transition: width .12s linear;
+  }
+
+  #fingers { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 4px; }
+  .chip {
+    font-size: 12px; font-weight: 700;
+    padding: 5px 10px; border-radius: 999px;
+    border: 1px solid rgba(255,255,255,.15);
+    background: rgba(255,255,255,.05);
+    color: #888;
+    min-width: 62px;
+  }
+  .chip.ext  { color: var(--ext);  border-color: var(--ext); }
+  .chip.half { color: var(--half); border-color: var(--half); }
+  .chip.fold { color: var(--fold); border-color: var(--fold); }
+  #meta { font-size: 13px; color: var(--muted); }
+  #meta b { color: #fff; }
+
+  #debug {
+    display: none;
+    width: 100%;
+    text-align: left;
+    font: 11px/1.5 ui-monospace, Menlo, monospace;
+    color: #9fb4ff;
+    background: rgba(0,0,0,.35);
+    border-radius: 8px;
+    padding: 8px 10px;
+    white-space: pre-wrap;
+  }
+  #debug.on { display: block; }
+
+  /* Legend / zoo collection */
+  #zoo {
+    position: relative; z-index: 2;
+    max-width: 1500px;
+    margin: 20px auto 28px;
+    padding: 0 24px;
+  }
+  #zoo h2 { font-size: 18px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  #zoo h2 small { font-size: 13px; color: var(--muted); font-weight: 400; }
+  #zooCount { color: var(--gold); }
+  #legend {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 10px;
+  }
+  .card {
+    display: flex; gap: 12px; align-items: center;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: rgba(255,255,255,.04);
+    border: 1px solid var(--line);
+    opacity: .5;
+    filter: grayscale(.75);
+    transition: all .25s ease;
+  }
+  .card.found  { opacity: 1; filter: none; }
+  .card.active {
+    opacity: 1; filter: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 18px rgba(0, 255, 208, .45);
+    transform: translateY(-3px);
+  }
+  .card .e { font-size: 32px; line-height: 1; }
+  .card .n { font-weight: 700; font-size: 15px; }
+  .card .h { font-size: 12px; color: var(--muted); line-height: 1.35; }
+  .card .two { font-size: 10px; color: var(--accent); letter-spacing: 1px; }
+
+  #loading {
+    position: fixed; inset: 0;
+    z-index: 99;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    gap: 16px;
+    background: var(--bg);
+    font-size: 20px; letter-spacing: 2px;
+    padding: 16px; text-align: center;
+  }
+  .spinner {
+    width: 52px; height: 52px;
+    border: 4px solid rgba(0,255,208,.2);
+    border-top-color: #00ffd0;
+    border-radius: 50%;
+    animation: spin 1s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<canvas id="bgCanvas"></canvas>
+<canvas id="fxCanvas"></canvas>
+
+<header>
+  <h1>Hand Zoo · MediaPipe Demo</h1>
+  <p>Make a hand shape — the AI guesses which animal it looks like. Collect them all!</p>
+</header>
+
+<main>
+  <div id="camWrap">
+    <video id="video" autoplay playsinline muted></video>
+    <canvas id="overlayCanvas"></canvas>
+  </div>
+
+  <section id="result">
+    <div class="label">Your hand looks like a…</div>
+    <div id="bigEmoji">👋</div>
+    <div id="animalName">Show me your hand</div>
+    <div id="animalHint">Hold one of the gestures below in front of the camera</div>
+
+    <div class="meter">Confidence <b id="confPct">--</b>
+      <div class="bar"><i id="confBar"></i></div>
+    </div>
+
+    <div id="fingers">
+      <span class="chip" id="f-thumb">Thumb</span>
+      <span class="chip" id="f-index">Index</span>
+      <span class="chip" id="f-middle">Middle</span>
+      <span class="chip" id="f-ring">Ring</span>
+      <span class="chip" id="f-pinky">Pinky</span>
+    </div>
+    <div id="meta">Hands: <b id="handCount">0</b> &nbsp;·&nbsp; Pointing: <b id="pointing">-</b></div>
+    <pre id="debug"></pre>
+  </section>
+</main>
+
+<section id="zoo">
+  <h2>Your Zoo <span id="zooCount">0 / 0</span>
+    <small>Green = straight · yellow = half-bent · red = folded &nbsp;|&nbsp; D = debug values · R = reset zoo</small>
+  </h2>
+  <div id="legend"></div>
+</section>
+
+<div id="loading">
+  <div class="spinner"></div>
+  <div id="loadingText">Loading the hand-tracking model, please allow camera access&hellip;</div>
+</div>
+
+<script type="module">
+import {
+  FilesetResolver,
+  HandLandmarker
+} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+/* ===================================================================
+   Animals: what each gesture means
+   =================================================================== */
+const ANIMALS = {
+  rabbit:    { e: "🐰", name: "Rabbit",    hint: "Peace sign ✌️ — bunny ears" },
+  cow:       { e: "🐮", name: "Cow",       hint: "Index + pinky up 🤘 — horns" },
+  fox:       { e: "🦊", name: "Fox",       hint: "Thumb touches middle + ring, index + pinky up — ears" },
+  pig:       { e: "🐷", name: "Pig",       hint: "OK sign 👌 — a round snout" },
+  duck:      { e: "🦆", name: "Duck",      hint: "All fingertips pinched 🤌 — a beak" },
+  cat:       { e: "🐱", name: "Cat",       hint: "All fingers half-bent — claws" },
+  turtle:    { e: "🐢", name: "Turtle",    hint: "Fist ✊ — hiding in its shell" },
+  turkey:    { e: "🦃", name: "Turkey",    hint: "Fingers spread, pointing up 🖐️" },
+  octopus:   { e: "🐙", name: "Octopus",   hint: "Fingers spread, pointing down — tentacles" },
+  shark:     { e: "🦈", name: "Shark",     hint: "Flat hand, fingers together, pointing up — a fin" },
+  fish:      { e: "🐟", name: "Fish",      hint: "Flat hand sideways, fingers together, thumb tucked" },
+  crocodile: { e: "🐊", name: "Crocodile", hint: "Flat hand sideways, thumb sticking out — a jaw" },
+  dog:       { e: "🐶", name: "Dog",       hint: "Hand sideways, thumb up (ear), pinky dropped (mouth)" },
+  chicken:   { e: "🐔", name: "Chicken",   hint: "Index + middle + ring out — a bird's foot" },
+  unicorn:   { e: "🦄", name: "Unicorn",   hint: "Index finger pointing up ☝️ — a horn" },
+  snake:     { e: "🐍", name: "Snake",     hint: "Index finger pointing sideways 👉" },
+  crab:      { e: "🦀", name: "Crab",      hint: "Only thumb + index out — a pincer" },
+  butterfly: { e: "🦋", name: "Butterfly", hint: "Two open hands, thumbs touching — wings", two: true },
+  gorilla:   { e: "🦍", name: "Gorilla",   hint: "Two fists 👊👊 — chest drumming", two: true },
+};
+
+// <classifier>
+/* ===================================================================
+   Gesture classifier (pure functions, no DOM)
+   w   = worldLandmarks  (3D, metres, rotation/scale robust)
+   img = image landmarks (normalised 0..1, used for direction on screen)
+   =================================================================== */
+const sub   = (a, b) => ({ x: b.x - a.x, y: b.y - a.y, z: (b.z || 0) - (a.z || 0) });
+const norm  = v => Math.hypot(v.x, v.y, v.z);
+const dist  = (a, b) => norm(sub(a, b));
+const angle = (u, v) => {
+  const c = (u.x * v.x + u.y * v.y + u.z * v.z) / ((norm(u) * norm(v)) || 1e-9);
+  return Math.acos(Math.min(1, Math.max(-1, c))) * 180 / Math.PI;
+};
+
+const FINGER_IDX = {
+  index:  [5, 6, 7, 8],
+  middle: [9, 10, 11, 12],
+  ring:   [13, 14, 15, 16],
+  pinky:  [17, 18, 19, 20],
+};
+const FOUR = ["index", "middle", "ring", "pinky"];
+
+/* Tunable thresholds (press D in the page to see the live values) */
+const T = {
+  extStraight: 0.86,   // chord/arc above this  -> finger is straight
+  extMcp: 55,          // ...and knuckle bent less than this (deg)
+  foldStraight: 0.60,  // chord/arc below this  -> finger is folded...
+  clawMcp: 40,         // ...unless the knuckle stays straight (cat claw)
+  thumbOut: 0.62,      // thumb-tip to index-knuckle / palm length
+  together: 9,         // mean angle between neighbouring fingers (deg)
+  pinkyDrop: 15,       // ring-pinky angle for the "dog mouth"
+  pinch: 0.42,         // fingertips to thumb tip / palm (duck beak)
+  okTouch: 0.30,       // thumb tip to index tip / palm (pig snout)
+  foxTouch: 0.38,      // thumb tip to middle/ring tip / palm (fox)
+  thumbsTouch: 0.15,   // two thumb tips on screen (butterfly)
+};
+
+function analyzeHand(w, img, aspect = 4 / 3) {
+  const palm = dist(w[0], w[9]) || 1e-6;
+
+  const fingers = {};
+  for (const [name, [m, p, d, t]] of Object.entries(FINGER_IDX)) {
+    const arc = dist(w[m], w[p]) + dist(w[p], w[d]) + dist(w[d], w[t]);
+    const straight = dist(w[m], w[t]) / (arc || 1e-6);
+    const mcpBend = angle(sub(w[0], w[m]), sub(w[m], w[p]));
+    let state = "half";
+    if (straight > T.extStraight && mcpBend < T.extMcp) state = "ext";
+    else if ((straight < T.foldStraight && mcpBend > T.clawMcp) || straight < 0.45) state = "fold";
+    fingers[name] = { state, straight, mcpBend, dir: sub(w[m], w[t]) };
+  }
+
+  const thumbReach = dist(w[4], w[5]) / palm;
+  const thumbState = thumbReach > T.thumbOut ? "ext" : "fold";
+
+  const touch = {};
+  for (const name of FOUR) touch[name] = dist(w[4], w[FINGER_IDX[name][3]]) / palm;
+
+  const gap = (a, b) => angle(fingers[a].dir, fingers[b].dir);
+  const gaps = { im: gap("index", "middle"), mr: gap("middle", "ring"), rp: gap("ring", "pinky") };
+
+  // Direction on screen: use the most "telling" straight finger
+  let from = img[0], to = img[9];
+  if (fingers.middle.state === "ext")     { from = img[9]; to = img[12]; }
+  else if (fingers.index.state === "ext") { from = img[5]; to = img[8]; }
+  const vx = (to.x - from.x) * aspect, vy = to.y - from.y;
+  const pointing = vy < -Math.abs(vx) ? "up" : vy > Math.abs(vx) ? "down" : "side";
+
+  // Is the thumb above the index knuckle on screen? (dog ear)
+  const handImgSize = Math.hypot((img[9].x - img[0].x) * aspect, img[9].y - img[0].y) || 1e-6;
+  const thumbUp = (img[5].y - img[4].y) / handImgSize > 0.25;
+
+  return { fingers, thumbState, thumbReach, touch, gaps, pointing, thumbUp, palm };
+}
+
+function classifyHand(a) {
+  const s = n => a.fingers[n].state;
+  const ext = FOUR.filter(n => s(n) === "ext");
+  const only = (...names) => ext.length === names.length && names.every(n => ext.includes(n));
+  const t = a.touch, g = a.gaps;
+  const tips = FOUR.map(n => t[n]);
+  const meanTip = tips.reduce((x, y) => x + y, 0) / 4;
+
+  // 🦆 all fingertips meet the thumb, fingers not curled into a fist
+  if (meanTip < T.pinch && Math.max(...tips) < T.pinch + 0.15 &&
+      FOUR.filter(n => a.fingers[n].straight > T.foldStraight).length >= 3) return "duck";
+
+  // 🐷 thumb + index make a ring, the other fingers stay up
+  if (t.index < T.okTouch && t.middle > T.okTouch + 0.1 &&
+      ["middle", "ring", "pinky"].filter(n => s(n) !== "fold").length >= 2) return "pig";
+
+  // 🦊 index + pinky up, thumb touches middle + ring
+  if (s("index") === "ext" && s("pinky") === "ext" &&
+      t.middle < T.foxTouch && t.ring < T.foxTouch + 0.07) return "fox";
+
+  // 🐮 index + pinky up, middle + ring down
+  if (s("index") === "ext" && s("pinky") === "ext" &&
+      s("middle") !== "ext" && s("ring") !== "ext") return "cow";
+
+  // 🐶 shadow-puppet dog: sideways, index/middle/ring together, thumb up, pinky dropped
+  if (s("index") === "ext" && s("middle") === "ext" && s("ring") === "ext" &&
+      a.pointing === "side" && a.thumbState === "ext" && a.thumbUp &&
+      g.im < T.together && g.mr < T.together &&
+      (s("pinky") !== "ext" || g.rp > T.pinkyDrop)) return "dog";
+
+  if (ext.length === 4) {
+    const spread = (g.im + g.mr + g.rp) / 3 > T.together;
+    if (spread) return a.pointing === "down" ? "octopus" : "turkey";
+    if (a.pointing === "up") return "shark";
+    return a.thumbState === "ext" ? "crocodile" : "fish";
+  }
+
+  if (only("index", "middle"))         return "rabbit";
+  if (only("index", "middle", "ring")) return "chicken";
+  if (only("index")) {
+    if (a.thumbState === "ext") return "crab";
+    return a.pointing === "up" ? "unicorn" : "snake";
+  }
+
+  if (ext.length === 0) {
+    const half = FOUR.filter(n => s(n) === "half").length;
+    return half >= 3 ? "cat" : "turtle";
+  }
+  return null;   // unknown shape
+}
+
+/* Two-hand combos. h = { a: analysis, label, img } */
+function classifyTwoHands(h1, h2, aspect = 4 / 3) {
+  const open = h => FOUR.every(n => h.a.fingers[n].state === "ext");
+  const thumbs = Math.hypot((h1.img[4].x - h2.img[4].x) * aspect, h1.img[4].y - h2.img[4].y);
+  if (open(h1) && open(h2) && thumbs < T.thumbsTouch) return "butterfly";
+  if (h1.label === "turtle" && h2.label === "turtle") return "gorilla";
+  return null;
+}
+// </classifier>
+
+/* ===================================================================
+   DOM
+   =================================================================== */
+const $ = id => document.getElementById(id);
+const video = $("video"), overlay = $("overlayCanvas"), octx = overlay.getContext("2d");
+const bgCanvas = $("bgCanvas"), bctx = bgCanvas.getContext("2d");
+const fxCanvas = $("fxCanvas"), fctx = fxCanvas.getContext("2d");
+const bigEmoji = $("bigEmoji"), nameEl = $("animalName"), hintEl = $("animalHint");
+const confPct = $("confPct"), confBar = $("confBar");
+const debugEl = $("debug");
+
+let DPR = 1;
+function resize() {
+  DPR = Math.min(2, devicePixelRatio || 1);
+  for (const c of [bgCanvas, fxCanvas]) {
+    c.width = innerWidth * DPR;
+    c.height = innerHeight * DPR;
+  }
+}
+addEventListener("resize", resize);
+resize();
+
+/* ---------- Zoo collection (remembered in this browser) ---------- */
+let found = new Set();
+try { found = new Set(JSON.parse(localStorage.getItem("handZooFound") || "[]")); } catch {}
+function saveFound() { try { localStorage.setItem("handZooFound", JSON.stringify([...found])); } catch {} }
+
+const legend = $("legend");
+for (const [key, a] of Object.entries(ANIMALS)) {
+  const card = document.createElement("div");
+  card.className = "card";
+  card.id = "card-" + key;
+  card.innerHTML = `<div class="e">${a.e}</div>
+    <div><div class="n">${a.name}</div><div class="h">${a.hint}</div>
+    ${a.two ? '<div class="two">TWO HANDS</div>' : ""}</div>`;
+  legend.appendChild(card);
+}
+function refreshZoo() {
+  for (const key of Object.keys(ANIMALS)) {
+    $("card-" + key).classList.toggle("found", found.has(key));
+  }
+  $("zooCount").textContent = `${found.size} / ${Object.keys(ANIMALS).length} found`;
+}
+refreshZoo();
+
+addEventListener("keydown", e => {
+  if (e.key === "d" || e.key === "D") debugEl.classList.toggle("on");
+  if (e.key === "r" || e.key === "R") { found.clear(); saveFound(); refreshZoo(); }
+});
+
+/* ===================================================================
+   Emoji effects: bursts (front) + gentle floating zoo (back)
+   =================================================================== */
+const bursts = [];
+function burst(emoji, x, y) {
+  for (let i = 0; i < 36; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const sp = 4 + Math.random() * 9;
+    bursts.push({
+      emoji, x, y,
+      vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp - 4,
+      rot: Math.random() * 6, vr: (Math.random() - .5) * .3,
+      size: 22 + Math.random() * 30,
+      life: 1,
+    });
+  }
+}
+
+const floaters = [];
+function spawnFloater() {
+  const pool = [...found];
+  if (!pool.length) return;
+  floaters.push({
+    emoji: ANIMALS[pool[Math.floor(Math.random() * pool.length)]].e,
+    x: Math.random() * innerWidth,
+    y: innerHeight + 40,
+    vy: -(0.3 + Math.random() * 0.7),
+    sway: Math.random() * Math.PI * 2,
+    size: 20 + Math.random() * 28,
+  });
+}
+
+function drawFx() {
+  // back layer
+  bctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  bctx.clearRect(0, 0, innerWidth, innerHeight);
+  if (floaters.length < 18 && Math.random() < 0.03) spawnFloater();
+  bctx.globalAlpha = 0.13;
+  bctx.textAlign = "center"; bctx.textBaseline = "middle";
+  for (let i = floaters.length - 1; i >= 0; i--) {
+    const f = floaters[i];
+    f.y += f.vy; f.sway += 0.01;
+    bctx.font = `${f.size}px serif`;
+    bctx.fillText(f.emoji, f.x + Math.sin(f.sway) * 20, f.y);
+    if (f.y < -60) floaters.splice(i, 1);
+  }
+  bctx.globalAlpha = 1;
+
+  // front layer
+  fctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  fctx.clearRect(0, 0, innerWidth, innerHeight);
+  fctx.textAlign = "center"; fctx.textBaseline = "middle";
+  for (let i = bursts.length - 1; i >= 0; i--) {
+    const p = bursts[i];
+    p.vy += 0.28; p.vx *= 0.985;
+    p.x += p.vx; p.y += p.vy; p.rot += p.vr;
+    p.life -= 0.012;
+    if (p.life <= 0) { bursts.splice(i, 1); continue; }
+    fctx.save();
+    fctx.globalAlpha = Math.min(1, p.life * 1.5);
+    fctx.translate(p.x, p.y); fctx.rotate(p.rot);
+    fctx.font = `${p.size}px serif`;
+    fctx.fillText(p.emoji, 0, 0);
+    fctx.restore();
+  }
+}
+
+/* ===================================================================
+   Neon hand skeleton
+   =================================================================== */
+const FINGER_COLORS = ["#ff5f7a", "#ffd166", "#06f7a1", "#4cc9f0", "#c77dff"];
+function fingerOf(i) {
+  if (i >= 1 && i <= 4) return 0;
+  if (i >= 5 && i <= 8) return 1;
+  if (i >= 9 && i <= 12) return 2;
+  if (i >= 13 && i <= 16) return 3;
+  if (i >= 17 && i <= 20) return 4;
+  return -1;
+}
+const px = lm => ({ x: lm.x * overlay.width, y: lm.y * overlay.height });
+
+function glowLine(a, b, color, width) {
+  octx.save();
+  octx.lineCap = "round";
+  octx.shadowColor = color; octx.shadowBlur = 14;
+  octx.strokeStyle = color; octx.lineWidth = width; octx.globalAlpha = .9;
+  octx.beginPath(); octx.moveTo(a.x, a.y); octx.lineTo(b.x, b.y); octx.stroke();
+  octx.shadowBlur = 0;
+  octx.strokeStyle = "rgba(255,255,255,.85)";
+  octx.lineWidth = Math.max(1, width * .35);
+  octx.beginPath(); octx.moveTo(a.x, a.y); octx.lineTo(b.x, b.y); octx.stroke();
+  octx.restore();
+}
+function glowDot(p, color, r) {
+  const g = octx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 2.6);
+  g.addColorStop(0, color); g.addColorStop(1, "rgba(0,0,0,0)");
+  octx.fillStyle = g;
+  octx.beginPath(); octx.arc(p.x, p.y, r * 2.6, 0, Math.PI * 2); octx.fill();
+  octx.fillStyle = "#fff";
+  octx.beginPath(); octx.arc(p.x, p.y, r * .55, 0, Math.PI * 2); octx.fill();
+}
+
+function drawHand(lm, label) {
+  for (const c of HandLandmarker.HAND_CONNECTIONS) {
+    const f = Math.max(fingerOf(c.start), fingerOf(c.end));
+    glowLine(px(lm[c.start]), px(lm[c.end]), f >= 0 ? FINGER_COLORS[f] : "#fff", 4);
+  }
+  for (let i = 0; i < lm.length; i++) {
+    const f = fingerOf(i);
+    const tip = i === 4 || i === 8 || i === 12 || i === 16 || i === 20;
+    glowDot(px(lm[i]), f >= 0 ? FINGER_COLORS[f] : "#fff", tip ? 6 : 4);
+  }
+  // emoji floating above the hand
+  let minY = Infinity, sumX = 0;
+  for (const p of lm) { minY = Math.min(minY, p.y); sumX += p.x; }
+  const x = (sumX / lm.length) * overlay.width;
+  const y = Math.max(40, minY * overlay.height - 34);
+  octx.save();
+  octx.scale(-1, 1);                    // undo the CSS mirror so text reads correctly
+  octx.font = "56px serif";
+  octx.textAlign = "center"; octx.textBaseline = "middle";
+  octx.shadowColor = "rgba(0,0,0,.6)"; octx.shadowBlur = 12;
+  octx.fillText(label ? ANIMALS[label].e : "❔", -x, y);
+  octx.restore();
+}
+
+/* ===================================================================
+   Stabilise: only switch animal when most recent frames agree
+   =================================================================== */
+const HISTORY = 12, NEED = 7;
+const history = [];
+let shown = "none";
+
+function vote(label) {
+  history.push(label);
+  if (history.length > HISTORY) history.shift();
+  const counts = {};
+  for (const l of history) counts[l] = (counts[l] || 0) + 1;
+  let best = null, bestN = 0;
+  for (const [l, n] of Object.entries(counts)) if (n > bestN) { best = l; bestN = n; }
+  return { best, conf: bestN / HISTORY, stable: bestN >= NEED };
+}
+
+function show(key) {
+  if (key === shown) return;
+  shown = key;
+  document.querySelectorAll(".card.active").forEach(c => c.classList.remove("active"));
+
+  if (key === "none") {
+    bigEmoji.textContent = "👋";
+    nameEl.textContent = "Show me your hand";
+    hintEl.textContent = "Hold one of the gestures below in front of the camera";
+  } else if (key === "unknown") {
+    bigEmoji.textContent = "🤔";
+    nameEl.textContent = "Hmm… what is that?";
+    hintEl.textContent = "Try one of the gestures in the zoo below";
+  } else {
+    const a = ANIMALS[key];
+    bigEmoji.textContent = a.e;
+    nameEl.textContent = a.name + "!";
+    hintEl.textContent = a.hint;
+    $("card-" + key).classList.add("active");
+
+    const r = bigEmoji.getBoundingClientRect();
+    burst(a.e, r.left + r.width / 2, r.top + r.height / 2);
+    if (!found.has(key)) { found.add(key); saveFound(); refreshZoo(); }
+  }
+  bigEmoji.classList.remove("pop");
+  void bigEmoji.offsetWidth;            // restart the CSS animation
+  bigEmoji.classList.add("pop");
+}
+
+function updateChips(a) {
+  const set = (id, state) => { const el = $("f-" + id); el.className = "chip" + (state ? " " + state : ""); };
+  if (!a) {
+    ["thumb", ...FOUR].forEach(n => set(n, null));
+    $("pointing").textContent = "-";
+    return;
+  }
+  set("thumb", a.thumbState);
+  for (const n of FOUR) set(n, a.fingers[n].state);
+  $("pointing").textContent = a.pointing;
+}
+
+function updateDebug(a, raw) {
+  if (!debugEl.classList.contains("on")) return;
+  if (!a) { debugEl.textContent = "no hand"; return; }
+  const f = n => `${n.padEnd(6)} ${a.fingers[n].state.padEnd(4)} straight=${a.fingers[n].straight.toFixed(2)} knuckle=${a.fingers[n].mcpBend.toFixed(0)}°  thumb→tip=${a.touch[n].toFixed(2)}`;
+  debugEl.textContent =
+    `raw guess: ${raw}\n` +
+    FOUR.map(f).join("\n") +
+    `\nthumb  ${a.thumbState} reach=${a.thumbReach.toFixed(2)} up=${a.thumbUp}` +
+    `\ngaps   i-m=${a.gaps.im.toFixed(0)}° m-r=${a.gaps.mr.toFixed(0)}° r-p=${a.gaps.rp.toFixed(0)}°` +
+    `\npoint  ${a.pointing}`;
+}
+
+/* ===================================================================
+   MediaPipe
+   =================================================================== */
+let handLandmarker;
+
+async function createLandmarker(vision, delegate) {
+  return HandLandmarker.createFromOptions(vision, {
+    baseOptions: {
+      modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+      delegate,
+    },
+    runningMode: "VIDEO",
+    numHands: 2,
+  });
+}
+
+async function init() {
+  // load the model and ask for the camera at the same time
+  const modelPromise = (async () => {
+    const vision = await FilesetResolver.forVisionTasks(
+      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+    );
+    try { return await createLandmarker(vision, "GPU"); }
+    catch { return await createLandmarker(vision, "CPU"); }
+  })();
+  const cameraPromise = navigator.mediaDevices.getUserMedia({
+    video: { width: 640, height: 480 }, audio: false,
+  });
+
+  const [hl, stream] = await Promise.all([modelPromise, cameraPromise]);
+  handLandmarker = hl;
+
+  video.srcObject = stream;
+  await new Promise(r => video.onloadeddata = r);
+  overlay.width = video.videoWidth;
+  overlay.height = video.videoHeight;
+
+  $("loading").style.display = "none";
+  requestAnimationFrame(loop);
+}
+
+let lastVideoTime = -1;
+
+function loop() {
+  requestAnimationFrame(loop);
+  drawFx();
+  if (video.currentTime === lastVideoTime) return;
+  lastVideoTime = video.currentTime;
+
+  const res = handLandmarker.detectForVideo(video, performance.now());
+  octx.clearRect(0, 0, overlay.width, overlay.height);
+
+  const aspect = video.videoWidth / video.videoHeight;
+  const hands = (res.landmarks || []).map((img, i) => {
+    const w = res.worldLandmarks?.[i] || img;
+    const a = analyzeHand(w, img, aspect);
+    const size = Math.hypot((img[9].x - img[0].x) * aspect, img[9].y - img[0].y);
+    return { img, a, label: classifyHand(a), size };
+  });
+
+  let label = "none";
+  if (hands.length >= 2) label = classifyTwoHands(hands[0], hands[1], aspect);
+  if (!label || label === "none") {
+    // biggest (closest) hand wins
+    const main = [...hands].sort((x, y) => y.size - x.size)[0];
+    label = main ? (main.label || "unknown") : "none";
+  }
+
+  // draw: two-hand combos show the combo emoji on both hands
+  const combo = ANIMALS[label]?.two ? label : null;
+  for (const h of hands) drawHand(h.img, combo || h.label);
+
+  const biggest = [...hands].sort((x, y) => y.size - x.size)[0];
+  updateChips(biggest?.a);
+  updateDebug(biggest?.a, label);
+  $("handCount").textContent = hands.length;
+
+  const v = vote(label);
+  if (v.stable) show(v.best);
+  const showConf = shown !== "none" && shown !== "unknown" && v.best === shown;
+  confPct.textContent = showConf ? Math.round(v.conf * 100) + "%" : "--";
+  confBar.style.width = showConf ? (v.conf * 100) + "%" : "0%";
+}
+
+init().catch(err => {
+  $("loading").innerHTML = `<div style="color:#ff5f7a;max-width:600px;line-height:1.8">
+    Initialization failed: ${err.message}<br>
+    Please allow camera access, and open this page via http(s) or localhost (file:// cannot access the camera).
+  </div>`;
+  console.error(err);
+});
+</script>
+</body>
+</html>
